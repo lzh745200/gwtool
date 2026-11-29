@@ -209,9 +209,9 @@ def scan_local(root: Path = Path(".")) -> dict[str, bytes]:
     return out
 
 
-def detect_changes(token: str, base_sha: str) -> list[tuple[str, bytes]]:
+def detect_changes(token: str, tree_sha: str) -> list[tuple[str, bytes]]:
     """与远端 main 树逐文件比对，返回需要上传的 (路径, 内容) 列表。"""
-    tree = api("GET", f"/git/trees/{base_sha}?recursive=1", token)
+    tree = api("GET", f"/git/trees/{tree_sha}?recursive=1", token)
     if tree.get("truncated"):
         raise RuntimeError("远端树被截断，无法安全比对，请改用显式文件列表")
     remote = {e["path"]: e["sha"] for e in tree.get("tree", []) if e["type"] == "blob"}
@@ -297,10 +297,15 @@ def main() -> int:
 
     ref = api("GET", "/git/ref/heads/main", token)
     base_sha = ref["object"]["sha"]
-    print(f"[api] 远端 main = {base_sha[:10]}")
+    # 建树接口要的是**树** SHA，不是提交 SHA。直接拿提交 SHA 当 base_tree，
+    # GitHub 有时能解析、有时返回 404 Not Found（实测：同一台机器上时灵时不灵）。
+    # 显式取提交对应的 tree，语义正确且不依赖服务端的宽松解析。
+    base_commit = api("GET", f"/git/commits/{base_sha}", token)
+    base_tree = base_commit["tree"]["sha"]
+    print(f"[api] 远端 main = {base_sha[:10]}（tree {base_tree[:10]}）")
 
     if auto:
-        payloads = detect_changes(token, base_sha)
+        payloads = detect_changes(token, base_tree)
         print(f"[api] 自动比对：{len(payloads)} 个文件需要上传")
         if not payloads:
             print("[api] 本地与远端一致，无需提交")
@@ -324,7 +329,7 @@ def main() -> int:
         print(f"[api] blob {rel_path} ({len(data)} 字节) -> {blob['sha'][:10]}")
 
     tree = api("POST", "/git/trees", token,
-               {"base_tree": base_sha, "tree": tree_items})
+               {"base_tree": base_tree, "tree": tree_items})
     commit = api("POST", "/git/commits", token,
                  {"message": message, "tree": tree["sha"], "parents": [base_sha]})
     print(f"[api] commit = {commit['sha'][:10]}")
