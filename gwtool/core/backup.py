@@ -623,15 +623,24 @@ def restore_backup_detailed(zip_path: str, password: str = "",
                 pass
 
     _report("正在读取备份包…")
-    if password:
-        try:
-            import pyzipper
-        except ImportError:
-            raise RuntimeError("未安装 pyzipper，无法读取加密备份") from None
-        zf_obj = pyzipper.AESZipFile(zip_path)
-        zf_obj.setpassword(password.encode("utf-8"))
-    else:
-        zf_obj = zipfile.ZipFile(zip_path)
+    # 损坏/截断的包（U 盘拷到一半、下载不全）会让 zipfile 抛 BadZipFile，
+    # 那是一句英文的 "File is not a zip file"，既不是用户能懂的话，也不属于
+    # 本模块其它错误的形态。这里统一翻成可读中文并归入 ValueError，
+    # 让 UI 的失败分流能准确落到"包本身不可用"，而不是误判成口令错误。
+    try:
+        if password:
+            try:
+                import pyzipper
+            except ImportError:
+                raise RuntimeError("未安装 pyzipper，无法读取加密备份") from None
+            zf_obj = pyzipper.AESZipFile(zip_path)
+            zf_obj.setpassword(password.encode("utf-8"))
+        else:
+            zf_obj = zipfile.ZipFile(zip_path)
+    except (zipfile.BadZipFile, OSError) as exc:
+        if isinstance(exc, FileNotFoundError):
+            raise
+        raise ValueError("备份包已损坏或不是有效的备份文件（无法作为压缩包读取）") from exc
     # 恢复过程中"没成功、但没到要让整次恢复失败"的步骤，统一收集到报告里。
     # 声明在 with 之外，保证任何提前返回路径都拿得到它。
     warnings: list[str] = []

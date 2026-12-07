@@ -1447,7 +1447,11 @@ class MainWindow(QMainWindow):
         """
         msg = f"恢复失败：{err}"
         low = err.lower()
-        if "password" in low or "口令" in err or "not a zip" in low:
+        # ⚠ 这里刻意**不**把 "not a zip" 算作口令问题：损坏/截断的包同样会
+        # 出现这句话，早先把它并进口令分支后，下面"包本身不可用"的分支永远
+        # 走不到 —— 用户会被误导成"我口令记错了"，进而可能丢弃一份其实
+        # 只是拷贝不全的备份。口令错只认 password/口令 这两个明确信号。
+        if "password" in low or "口令" in err:
             return msg + "\n\n原因看起来是口令不正确——请确认这确实是该备份的口令。"
         if "占用" in err:
             return (msg + "\n\n库正被后台任务占用，备份包本身没有问题："
