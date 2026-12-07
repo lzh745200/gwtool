@@ -57,6 +57,17 @@ ADVISORY_CATEGORIES: tuple[str, ...] = (
     # 恢复自动替换的**显式入口**：`corrector.correct_block(..., apply_low_confidence=True)`
     # （默认 False=安全）；或直接删掉本行。评测的 by_category 仍保留分类计数。
     "错别字(生成)",
+    # v1.21.7：模型层（L4 神经纠错 / L5 语法纠错）**整层降为提示级**。
+    # 实测（本机装 MacBERT4CSC + Mengzi-T5 后，6 条词表外错字样本）：
+    #   落施→实 ✓、贡→责 ✓、沏→彻 ✓，但同时产出
+    #   据绝→严守(0.67)、贡任→遵守(0.67)、经捡→遵守(0.81)、贯沏→实施(0.95) 等
+    #   **高置信的错误建议**。这些类别原先不在提示类里，属于 error 级，
+    #   会被"全部替换 / 批量写回"**自动改进正文** —— 静默改坏公文。
+    # 模型只当"候选生成者"，判定权交回人工：命中照常列出、可逐条应用，
+    # 但永不自动写回。字面量与 csc_neural/_csc_gec 的 _MARK_CATEGORY 对应，
+    # 由 tests/test_model_layer_advisory_v1217.py 钉住，防止两边漂移。
+    "神经纠错",
+    "语法纠错",
 )
 
 
@@ -363,6 +374,22 @@ def _check_repeat(text: str) -> list[Correction]:
         return []
 
 
+def _gate_model_hits(extra):
+    """模型层候选过证据闸门：丢掉"语义漂移"伪影。
+
+    实测模型会产出 `据绝→严守`、`经捡→遵守` 这类同长、零共享字、拼音完全
+    不同的整词替换 —— 全是错的。过滤它们不损失正确候选（正确候选至少同音
+    或共享一个字），却能明显减少对用户的干扰。闸门失效时原样放行：宁可多
+    提示，不可因闸门异常吞掉整层。
+    """
+    try:
+        from . import corrector_evidence
+        keep, dropped = corrector_evidence.filter_candidates(extra)
+        return keep
+    except Exception:
+        return extra
+
+
 def _apply_neural_layer(text: str,
                         corrections: list[Correction]) -> list[Correction]:
     """可选第 4 级：神经网络精排（默认关闭，需导入增强包并手动开启）。
@@ -381,7 +408,7 @@ def _apply_neural_layer(text: str,
         extra = csc_neural.enhance(text, corrections)
         if not extra:
             return corrections
-        return _dedupe(list(corrections) + list(extra))
+        return _dedupe(list(corrections) + list(_gate_model_hits(extra)))
     except Exception:
         return corrections
 
@@ -403,7 +430,7 @@ def _apply_gec_layer(text: str,
         extra = csc_gec.enhance(text, corrections)
         if not extra:
             return corrections
-        return _dedupe(list(corrections) + list(extra))
+        return _dedupe(list(corrections) + list(_gate_model_hits(extra)))
     except Exception:
         return corrections
 

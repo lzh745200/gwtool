@@ -731,14 +731,43 @@ def main() -> int:
     data["E3"] = data["e3_all"]
 
     # ---------------------------------------------------------- E4 词表外错字
-    oov = [(w, c) for w, c in OOV_CASES
-           if w not in words and w != c
-           and not any(p.wrong == w for p in pairs)]
-    oov_ok = sum(1 for w, _c in oov
-                 if corrector.check_text(f"各单位要{w}相关规定。"))
+    # ⚠ 历史缺陷（v1.21.7 修）：E4 的说明写着"增强层应显著提升"，但测量时
+    # **从未打开增强层** —— `_force_settings` 只在 E6 前后调用，E1–E5 全程是
+    # "基础三层"。于是 `--profile all --require-packs` 下 E4 永远红，且它报的
+    # 4.3% 根本不是模型层的成绩。这里按 profile 打开层再测，测完恢复。
+    _e4_layers_on = enh_requested and enh_active
+    if _e4_layers_on:
+        _force_settings(can_l4, can_l5)
+    try:
+        oov = [(w, c) for w, c in OOV_CASES
+               if w not in words and w != c
+               and not any(p.wrong == w for p in pairs)]
+
+        def _oov_fixed(text: str, want: str) -> bool:
+            """全部接受建议后，文本里是否出现**期望的正确写法**。
+
+            旧口径只判"有没有报出任何东西"（`if check_text(...)`），会把
+            `据绝→严守` 这类**高置信错误建议**也算成召回 —— 谁报得多谁分高，
+            等于奖励幻觉。改为严格口径：必须真的改对。
+            """
+            hits = sorted(corrector.check_text(text), key=lambda c: c.start,
+                          reverse=True)
+            out = text
+            for h in hits:
+                out = out[:h.start] + h.suggestion + out[h.end:]
+            return want in out
+
+        oov_ok = sum(1 for w, c in oov if _oov_fixed(f"各单位要{w}相关规定。", c))
+        oov_any = sum(1 for w, _c in oov
+                      if corrector.check_text(f"各单位要{w}相关规定。"))
+    finally:
+        if _e4_layers_on:
+            _force_settings(False, False)
     oov_recall = oov_ok / max(1, len(oov))
     e4_text = (f"{oov_ok}/{len(oov)} = {oov_recall:.1%}"
-               f"（词表法天花板，增强层应显著提升）")
+               f"（严格口径：全部接受建议后出现正确写法；"
+               f"旧口径有报出即算={oov_any}/{len(oov)}）"
+               + ("" if _e4_layers_on else "　⚠ 增强层未打开（未装包/未请求）"))
     if not enh_requested:
         e4_reason = f"profile={profile}：基础门禁不含 E4"
         results.append(_skipped_or_required(
