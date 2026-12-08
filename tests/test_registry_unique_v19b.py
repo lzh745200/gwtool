@@ -245,7 +245,21 @@ class TestDocNoBracketConsistency:
 
 # ============================================================ P1-35 段落索引预算
 class TestParagraphIndexBudget:
-    def test_default_is_unlimited(self, tmp_db):
+    def test_default_is_high_cap_not_unlimited(self, tmp_db):
+        """v1.21.8：默认上限由"不限"改为 30000。
+
+        依据（bench_scale 实测）：3000/8000/10000 篇的体积增量分别 21.6%/41.7%/46.9%，
+        而 `paragraph_index_allowed` 是**悬崖式**的——超限时整个段落索引都不建。
+        把默认值贴着 40% 线（约 7500 篇）设会让大库整体失去段落检索提速，
+        因此取 30000：正常规模照常建索引，只兜极端大库。
+        """
+        assert dao.paragraph_index_max_docs() == dao.DEFAULT_PARA_INDEX_MAX_DOCS
+        assert dao.DEFAULT_PARA_INDEX_MAX_DOCS == 30000
+        assert dao.paragraph_index_allowed() == (True, "")
+
+    def test_zero_setting_restores_unlimited(self, tmp_db):
+        """显式设为 0 仍然是"不限"（老语义不变，用户可随时改回）。"""
+        dao.set_setting(dao.PARA_INDEX_MAX_DOCS_KEY, "0")
         assert dao.paragraph_index_max_docs() == 0
         assert dao.paragraph_index_allowed() == (True, "")
 

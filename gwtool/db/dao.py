@@ -2040,7 +2040,20 @@ def pending_receive(due_within_days: int = 2, today: str = "") -> list[Receive]:
 #   · 因此本批选择"体量预算 + 现场派生兜底"：大库不建索引，增量归零；
 #     小库照旧享受检索提速。
 PARA_INDEX_MAX_DOCS_KEY = "paragraph_index_max_docs"
-DEFAULT_PARA_INDEX_MAX_DOCS = 0
+# v1.21.8：默认上限 30000（0=不限）。
+#
+# 实测（scripts/bench_scale.py，2026-12-08）：
+#   3000 篇  增量 21.6%  检索  9.8 ms  库 25.6 MB
+#   8000 篇  增量 41.7%  检索 25.4 ms  库 41.3 MB
+#  10000 篇  增量 46.9%  检索 33.0 ms  库 47.5 MB
+# 体积对单机 SQLite 完全可接受，**真正的代价是这个开关是悬崖式的**：
+# `total_docs > limit` 时**整个段落索引都不建**（改现场派生），不是只跳过新文档。
+# 若按"增量 <40%"把上限设在 7000~8000，超过该规模的库会整体失去段落检索提速，
+# 属于用性能换体积，方向不对。
+# 因此默认取 30000：正常用户（几千到一两万篇）永远不触发，只兜住极端大库
+# （几十万篇时索引会把体积与写入都拖垮）。需要精确控盘的用户可在设置里改小，
+# 设为 0 即恢复"不限"。
+DEFAULT_PARA_INDEX_MAX_DOCS = 30000
 
 
 def paragraph_index_max_docs() -> int:
