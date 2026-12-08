@@ -224,7 +224,9 @@ class EmptyState(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
         v = QVBoxLayout(self)
-        v.setContentsMargins(theme.MARGIN, theme.MARGIN, theme.MARGIN, theme.MARGIN)
+        # 空状态是**整页视图**（占满列表/面板的空态），用页级边距而非组件级，
+        # 让图标与说明文字离边缘有呼吸感（UI 设计方案 v2 §2.3 / §8.1）。
+        v.setContentsMargins(theme.PAGE, theme.PAGE, theme.PAGE, theme.PAGE)
         v.addStretch(1)
         self._icon = QLabel()
         ic = icons.icon(icon_name)
